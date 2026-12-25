@@ -127,13 +127,19 @@
     </div>
   </div>
 
-  <script>
+<script>
     const SESSION_SIZE = 5;
     const SEARCH_QUERIES = [
       "cerita rakyat indonesia",
       "legenda nusantara",
       "dongeng rakyat indonesia",
-      "mitologi indonesia"
+      "folklor indonesia",
+      "mitologi nusantara"
+    ];
+
+    const BLOCKED_TITLE_WORDS = [
+      "daftar", "kategori", "portal", "kabupaten", "kota ", "provinsi",
+      "kecamatan", "universitas", "stasiun", "bandara", "film ", "sinetron"
     ];
 
     let sessionQuestions = [];
@@ -149,15 +155,32 @@
       return copy;
     }
 
+    function escapeRegExp(str) {
+      return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    function isPlausibleFolkloreTitle(title) {
+      const lower = title.toLowerCase();
+      if (title.length > 52 || title.includes(":")) return false;
+      return !BLOCKED_TITLE_WORDS.some(w => lower.includes(w));
+    }
+
     async function searchFolkloreTitles() {
       const q = SEARCH_QUERIES[Math.floor(Math.random() * SEARCH_QUERIES.length)];
-      const offset = Math.floor(Math.random() * 20);
-      const api = `https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&sroffset=${offset}&srlimit=16&format=json&origin=*`;
+      const offset = Math.floor(Math.random() * 40);
+      const api = `https://id.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&sroffset=${offset}&srlimit=30&format=json&origin=*`;
       const res = await fetch(api, { cache: "no-store" });
       if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
       const data = await res.json();
       const hits = data?.query?.search || [];
-      return hits.map(h => h.title).filter(Boolean);
+      return hits.map(h => h.title).filter(isPlausibleFolkloreTitle);
+    }
+
+    function extractRegion(text) {
+      const match = text.match(
+        /\b(Sumatra(?:\s+(?:Utara|Barat|Selatan))?|Jawa(?:\s+(?:Barat|Tengah|Timur))?|Bali|Kalimantan(?:\s+(?:Barat|Tengah|Selatan|Timur|Utara))?|Sulawesi(?:\s+(?:Utara|Tengah|Selatan|Tenggara|Barat))?|Maluku(?:\s+Utara)?|Papua(?:\s+Barat)?|Nusa Tenggara(?:\s+(?:Barat|Timur))?|Aceh|Banten|Yogyakarta|Lampung|Riau|Jambi|Bengkulu|Gorontalo)\b/i
+      );
+      return match ? match[0] : null;
     }
 
     async function fetchSummary(title) {
@@ -165,44 +188,87 @@
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) return null;
       const data = await res.json();
-      if (!data?.extract || data.extract.length < 60) return null;
+      if (!data?.extract || data.extract.length < 70) return null;
+      const extract = data.extract.replace(/\s+/g, " ").trim();
       return {
         title: data.title,
-        extract: data.extract.replace(/\s+/g, " ").trim(),
+        extract,
+        region: extractRegion(extract),
         url: data.content_urls?.desktop?.page || ""
       };
     }
 
     function buildDynamicQuestions(articles) {
-      const pool = articles.slice(0, Math.max(articles.length, SESSION_SIZE));
+      const uniqueArticles = [];
+      const seenTitles = new Set();
+      for (const a of articles) {
+        if (!seenTitles.has(a.title)) {
+          seenTitles.add(a.title);
+          uniqueArticles.push(a);
+        }
+      }
+
+      const allRegions = shuffle([
+        ...new Set(uniqueArticles.map(a => a.region).filter(Boolean))
+      ]);
+
       const items = [];
+      const usedTargets = new Set();
+      const usedOptionSets = new Set();
 
-      for (let i = 0; i < Math.min(SESSION_SIZE, pool.length); i++) {
-        const target = pool[i];
-        const distractors = shuffle(pool.filter(a => a.title !== target.title))
-          .slice(0, 3)
-          .map(d => d.title);
+      for (const target of shuffle(uniqueArticles)) {
+        if (items.length >= SESSION_SIZE) break;
+        if (usedTargets.has(target.title)) continue;
 
+        const sentences = target.extract.split(/(?<=[.!?])\s+/);
+        const lead = (sentences[0] || target.extract).trim();
+        const maskedLead = lead.replace(new RegExp(escapeRegExp(target.title), "gi"), "___");
+
+        // Mode A: Tebak asal daerah bila terdeteksi & ada >= 3 daerah lain
+        const otherRegions = allRegions.filter(r => r.toLowerCase() !== (target.region || "").toLowerCase());
+        if (target.region && otherRegions.length >= 3) {
+          const distractors = shuffle(otherRegions).slice(0, 3);
+          const sig = [target.region, ...distractors].sort().join("|");
+          if (usedOptionSets.has(sig)) continue;
+          usedOptionSets.add(sig);
+          usedTargets.add(target.title);
+
+          items.push({
+            tag: target.title,
+            q: `Dari daerah manakah cerita rakyat "${target.title}" berasal?`,
+            options: shuffle([target.region, ...distractors]),
+            answerText: target.region,
+            explain: target.extract
+          });
+          continue;
+        }
+
+        // Mode B: Pertanyaan langsung dari inti ringkasan + pengecoh unik per soal
+        const candidatePool = shuffle(
+          uniqueArticles.filter(a => a.title !== target.title && !items.some(q => q.answerText === a.title))
+        );
+        const distractors = candidatePool.slice(0, 3).map(d => d.title);
         if (distractors.length < 3) continue;
 
-        const firstSentence = target.extract.split(/(?<=[.!?])\s+/)[0] || target.extract.slice(0, 140);
-        const clue = firstSentence.replace(new RegExp(target.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[TOPIK]");
+        const sig = [target.title, ...distractors].sort().join("|");
+        if (usedOptionSets.has(sig)) continue;
+        usedOptionSets.add(sig);
+        usedTargets.add(target.title);
 
-        const options = shuffle([target.title, ...distractors]);
+        const directQuestion = maskedLead.includes("___")
+          ? maskedLead.replace("___", "kisah/topik apa") + (maskedLead.endsWith("?") ? "" : "?")
+          : `${maskedLead} — judul yang tepat adalah?`;
+
         items.push({
-          tag: `Hasil Cari: ${qLabel(target.title)}`,
-          q: `Berdasarkan hasil pencarian live, kisah/topik manakah yang cocok dengan petunjuk ini: "${clue}"?`,
-          options,
+          tag: "Pencarian Live",
+          q: directQuestion,
+          options: shuffle([target.title, ...distractors]),
           answerText: target.title,
-          explain: `${target.title} — ${target.extract}`,
-          url: target.url
+          explain: `${target.title}: ${target.extract}`
         });
       }
-      return items;
-    }
 
-    function qLabel(title) {
-      return title.length > 28 ? title.slice(0, 28) + "…" : title;
+      return items;
     }
 
     function showStatus(msg) {
@@ -221,20 +287,20 @@
     async function startNewSession() {
       current = 0;
       score = 0;
-      showStatus("Mencari cerita rakyat & ringkasan langsung dari internet...");
+      showStatus("Mencari cerita rakyat & menyusun pertanyaan langsung...");
 
       try {
         const titles = await searchFolkloreTitles();
-        const pickedTitles = shuffle(titles).slice(0, 9);
+        const pickedTitles = shuffle(titles).slice(0, 20);
         const summaries = (await Promise.all(pickedTitles.map(fetchSummary))).filter(Boolean);
         sessionQuestions = buildDynamicQuestions(summaries);
 
         if (!sessionQuestions.length) {
-          throw new Error("Hasil pencarian belum cukup untuk menyusun soal.");
+          throw new Error("Hasil pencarian belum cukup untuk menyusun soal yang bervariasi.");
         }
 
         document.getElementById("source-badge").textContent = "Sumber: Wikipedia Live";
-        document.getElementById("source-note").textContent = `Ditemukan ${summaries.length} artikel segar sesi ini.`;
+        document.getElementById("source-note").textContent = `Diproses ${summaries.length} artikel segar sesi ini.`;
         loadQuestion();
       } catch (err) {
         document.getElementById("case-tag").textContent = "Gagal Mencari";
