@@ -25,14 +25,16 @@
       justify-content: center;
       padding: 20px;
     }
-    .app { width: 100%; max-width: 520px; margin: auto 0; }
+    .app { width: 100%; max-width: 540px; margin: auto 0; }
     .header {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
       margin-bottom: 16px;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       color: var(--muted);
+      flex-wrap: wrap;
     }
     .badge {
       background: rgba(168, 85, 247, 0.15);
@@ -49,13 +51,13 @@
       box-shadow: 0 0 25px var(--accent-glow);
     }
     .case-tag {
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       text-transform: uppercase;
       letter-spacing: 1px;
       color: var(--muted);
       margin-bottom: 8px;
     }
-    h1 { font-size: 1.25rem; line-height: 1.45; margin-bottom: 20px; }
+    h1 { font-size: 1.2rem; line-height: 1.48; margin-bottom: 20px; }
     .options { display: flex; flex-direction: column; gap: 10px; }
     button.opt {
       width: 100%;
@@ -95,6 +97,12 @@
       cursor: pointer;
       display: none;
     }
+    .note {
+      margin-top: 12px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      opacity: 0.85;
+    }
     .result { text-align: center; display: none; }
     .result .big-score {
       font-size: 3rem;
@@ -108,6 +116,7 @@
   <div class="app">
     <div class="header">
       <div class="badge" id="progress">Memuat...</div>
+      <div class="badge" id="source-badge">Sumber: -</div>
       <div class="badge" id="score">Skor: 0</div>
     </div>
 
@@ -117,6 +126,7 @@
       <div class="options" id="options"></div>
       <div class="explain" id="explain"></div>
       <button class="btn-next" id="next-btn" onclick="nextQuestion()">Lanjut →</button>
+      <div class="note" id="source-note"></div>
     </div>
 
     <div class="card result" id="result-box">
@@ -129,9 +139,96 @@
   </div>
 
   <script>
-    const QUESTIONS_URL = "https://raw.githubusercontent.com/<USER>/<REPO>/main/soal-cerita-rakyat.json";
+    // Ganti URL pertama dengan JSON kamu sendiri jika sudah diupload ke GitHub/Gist.
+    const QUESTION_URLS = [
+      "https://raw.githubusercontent.com/rudiawanbogang-cell/cerita-rakyat/main/soal.json",
+      "https://cdn.jsdelivr.net/gh/rudiawanbogang-cell/cerita-rakyat@main/soal.json"
+    ];
+
     const SESSION_SIZE = 5;
-    const RECENT_KEY = "cerita_rakyat_online_recent_v1";
+    const RECENT_KEY = "cerita_rakyat_online_recent_v2";
+
+    // Cadangan saat endpoint remote 404/offline agar game tetap bisa dimainkan.
+    const FALLBACK_BANK = [
+      {
+        id: "malin-1",
+        tag: "Kasus Malin Kundang",
+        q: "Malin Kundang dikutuk jadi batu di pinggir pantai. Secara fisika & geografi, kenapa batunya nggak pernah hanyut terseret ombak?",
+        options: [
+          "Karena dia pakai lem super dari kapalnya",
+          "Karena massa jenis batu lebih besar dari air dan posisinya di tepi pantai",
+          "Karena ibunya melarang ombak lewat",
+          "Karena batunya masih pegang jangkar kapal"
+        ],
+        answerText: "Karena massa jenis batu lebih besar dari air dan posisinya di tepi pantai",
+        explain: "Batu granit/andesit tidak mengapung seperti kayu; di tepi pantai energi ombaknya sudah teredam."
+      },
+      {
+        id: "roro-1",
+        tag: "Kasus Roro Jonggrang",
+        q: "Roro Jonggrang membakar jerami jam 2 pagi supaya ayam berkokok. Apa kesalahan fatal trik ini secara biologis?",
+        options: [
+          "Ayamnya lagi libur nasional",
+          "Ayam punya ritme sirkadian, jadi cahaya api jam 2 pagi bikin panik dikira kebakaran",
+          "Jerami nggak cukup terang buat ayam rabun jauh",
+          "Bandung Bondowoso bawa senter lebih terang"
+        ],
+        answerText: "Ayam punya ritme sirkadian, jadi cahaya api jam 2 pagi bikin panik dikira kebakaran",
+        explain: "Kokok ayam diatur jam biologis internal, bukan sekadar kilatan cahaya mendadak."
+      },
+      {
+        id: "sangkuriang-1",
+        tag: "Kasus Sangkuriang",
+        q: "Kalau Sangkuriang benar-benar menendang perahu raksasa sampai terbalik, apa yang terjadi di detik pertama secara fisika?",
+        options: [
+          "Perahunya langsung terbang ke Mars",
+          "Sangkuriang sendiri terpental ke belakang (Hukum III Newton)",
+          "Sandalnya meledak karena gesekan udara",
+          "Air Danau Bandung langsung mengering"
+        ],
+        answerText: "Sangkuriang sendiri terpental ke belakang (Hukum III Newton)",
+        explain: "Aksi sama dengan reaksi; tanpa jangkar massa yang setara, penendang justru terdorong balik."
+      },
+      {
+        id: "bawang-1",
+        tag: "Kasus Bawang Merah & Bawang Putih",
+        q: "Bawang Merah memilih labu besar berisi ular. Secara manajemen risiko, apa kesalahan terbesarnya?",
+        options: [
+          "Harga ular sedang turun",
+          "Mengambil risiko ekstrem tanpa mitigasi, perlengkapan, atau asuransi",
+          "Labu besar susah dijual per kilo",
+          "Emas Bawang Putih tidak kena pajak"
+        ],
+        answerText: "Mengambil risiko ekstrem tanpa mitigasi, perlengkapan, atau asuransi",
+        explain: "Ukuran reward yang dibayangkan tidak otomatis menghapus risiko operasional di lapangan."
+      },
+      {
+        id: "timun-1",
+        tag: "Kasus Timun Mas",
+        q: "Timun Mas melempar biji mentimun, jarum, garam, dan terasi ke Buto Ijo. Mana yang secara psikologi kuliner paling berisiko?",
+        options: [
+          "Garam, karena raksasa butuh elektrolit",
+          "Terasi, karena aromanya bisa memicu selera makan raksasa",
+          "Jarum, karena raksasa kebal suntikan",
+          "Biji mentimun, karena bisa jadi lalapan"
+        ],
+        answerText: "Terasi, karena aromanya bisa memicu selera makan raksasa",
+        explain: "Alih-alih menghambat pengejaran, bumbu aromatik justru bisa mengubah kejaran jadi sesi makan."
+      },
+      {
+        id: "toba-1",
+        tag: "Kasus Danau Toba",
+        q: "Pelanggaran janji memicu banjir besar di kisah Danau Toba. Secara hidrologi, apa kelemahan sistem keamanannya?",
+        options: [
+          "Tidak ada grup WA keluarga",
+          "Mengandalkan aturan lisan tanpa infrastruktur pengendali debit air",
+          "Danau terlalu sempit",
+          "Sirene baru bunyi setelah banjir"
+        ],
+        answerText: "Mengandalkan aturan lisan tanpa infrastruktur pengendali debit air",
+        explain: "Kepatuhan sosial tidak menggantikan kapasitas tampung dan mitigasi fisik."
+      }
+    ];
 
     let sessionQuestions = [];
     let current = 0;
@@ -149,9 +246,9 @@
     function normalizeBank(data) {
       const list = Array.isArray(data) ? data : data?.questions;
       if (!Array.isArray(list) || list.length === 0) {
-        throw new Error("Bank soal kosong atau tidak valid.");
+        throw new Error("Format JSON kosong");
       }
-      return list.filter(
+      const valid = list.filter(
         item =>
           item &&
           item.id &&
@@ -160,24 +257,39 @@
           item.options.length >= 2 &&
           typeof item.answerText === "string"
       );
+      if (!valid.length) throw new Error("Tidak ada soal valid");
+      return valid;
     }
 
-    async function fetchBank() {
-      const sep = QUESTIONS_URL.includes("?") ? "&" : "?";
-      const url = `${QUESTIONS_URL}${sep}t=${Date.now()}`;
+    async function fetchFromUrl(baseUrl) {
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      const url = `${baseUrl}${sep}t=${Date.now()}`;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-
+      const timer = setTimeout(() => controller.abort(), 6000);
       try {
         const res = await fetch(url, { cache: "no-store", signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        const bank = normalizeBank(data);
-        if (!bank.length) throw new Error("Tidak ada soal lolos validasi.");
-        return bank;
+        return normalizeBank(data);
       } finally {
         clearTimeout(timer);
       }
+    }
+
+    async function loadBank() {
+      for (const url of QUESTION_URLS) {
+        try {
+          const bank = await fetchFromUrl(url);
+          return { bank, sourceLabel: "Remote JSON", note: `Sumber aktif: ${url}` };
+        } catch (_) {
+          // Coba URL berikutnya
+        }
+      }
+      return {
+        bank: FALLBACK_BANK,
+        sourceLabel: "Fallback (404)",
+        note: "URL soal.json belum ditemukan (404). Upload soal.json ke repo untuk mode remote penuh."
+      };
     }
 
     function pickSession(bank) {
@@ -209,12 +321,14 @@
       document.getElementById("quiz-box").style.display = "block";
       document.getElementById("result-box").style.display = "none";
       document.getElementById("progress").textContent = "Memuat...";
+      document.getElementById("source-badge").textContent = "Sumber: Fetch";
       document.getElementById("score").textContent = "Skor: 0";
-      document.getElementById("case-tag").textContent = "Fetch Online";
+      document.getElementById("case-tag").textContent = "Online";
       document.getElementById("question").textContent = msg;
       document.getElementById("options").innerHTML = "";
       document.getElementById("explain").style.display = "none";
       document.getElementById("next-btn").style.display = "none";
+      document.getElementById("source-note").textContent = "";
     }
 
     async function startNewSession() {
@@ -222,19 +336,11 @@
       score = 0;
       showLoading("Mengambil soal terbaru dari internet...");
 
-      try {
-        const bank = await fetchBank();
-        sessionQuestions = pickSession(bank);
-        loadQuestion();
-      } catch (err) {
-        document.getElementById("case-tag").textContent = "Error Koneksi";
-        document.getElementById("question").textContent = `Gagal memuat soal: ${err.message}`;
-        const retry = document.createElement("button");
-        retry.className = "opt";
-        retry.textContent = "Coba Lagi";
-        retry.onclick = startNewSession;
-        document.getElementById("options").appendChild(retry);
-      }
+      const { bank, sourceLabel, note } = await loadBank();
+      sessionQuestions = pickSession(bank);
+      document.getElementById("source-badge").textContent = `Sumber: ${sourceLabel}`;
+      document.getElementById("source-note").textContent = note;
+      loadQuestion();
     }
 
     function loadQuestion() {
@@ -289,7 +395,7 @@
         document.getElementById("final-msg").textContent =
           score === sessionQuestions.length
             ? "Otak plot twist-mu jalan banget!"
-            : "Sesi berikutnya akan menarik set soal baru dari internet.";
+            : "Klik Main Lagi untuk sesi acak berikutnya.";
       }
     }
 
