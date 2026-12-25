@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trivia Cerita Rakyat - Plot Twist</title>
+  <style>
+    :root {
+      --bg: #0f0a1e;
+      --card: #1a1230;
+      --accent: #a855f7;
+      --accent-glow: rgba(168, 85, 247, 0.35);
+      --text: #f3e8ff;
+      --muted: #c084fc;
+      --ok: #22c55e;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #1e113a 0%, var(--bg) 70%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 20px;
+    }
+    .app { width: 100%; max-width: 520px; margin: auto 0; }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .badge {
+      background: rgba(168, 85, 247, 0.15);
+      border: 1px solid var(--accent);
+      padding: 4px 12px;
+      border-radius: 99px;
+      font-weight: 600;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid rgba(168, 85, 247, 0.4);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 0 25px var(--accent-glow);
+    }
+    .case-tag {
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    h1 { font-size: 1.25rem; line-height: 1.45; margin-bottom: 20px; }
+    .options { display: flex; flex-direction: column; gap: 10px; }
+    button.opt {
+      width: 100%;
+      text-align: left;
+      background: #241942;
+      color: var(--text);
+      border: 1px solid rgba(168, 85, 247, 0.3);
+      padding: 14px 16px;
+      border-radius: 12px;
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    button.opt:hover:not(:disabled) { border-color: var(--accent); background: #2f2056; }
+    button.opt.correct { border-color: var(--ok); background: rgba(34, 197, 94, 0.18); }
+    button.opt.wrong { border-color: var(--bad); background: rgba(239, 68, 68, 0.18); }
+    .explain {
+      margin-top: 18px;
+      padding: 14px;
+      border-radius: 12px;
+      background: rgba(168, 85, 247, 0.12);
+      border-left: 4px solid var(--accent);
+      font-size: 0.92rem;
+      line-height: 1.5;
+      display: none;
+    }
+    .btn-next {
+      margin-top: 16px;
+      width: 100%;
+      padding: 13px;
+      border: none;
+      border-radius: 12px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      display: none;
+    }
+    .result { text-align: center; display: none; }
+    .result .big-score {
+      font-size: 3rem;
+      font-weight: 800;
+      color: var(--muted);
+      margin: 12px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="badge" id="progress">Memuat...</div>
+      <div class="badge" id="score">Skor: 0</div>
+    </div>
+
+    <div class="card" id="quiz-box">
+      <div class="case-tag" id="case-tag">Online</div>
+      <h1 id="question"></h1>
+      <div class="options" id="options"></div>
+      <div class="explain" id="explain"></div>
+      <button class="btn-next" id="next-btn" onclick="nextQuestion()">Lanjut →</button>
+    </div>
+
+    <div class="card result" id="result-box">
+      <div class="case-tag">Selesai!</div>
+      <h1>Logika Plot Twist Teruji</h1>
+      <div class="big-score" id="final-score">0 / 5</div>
+      <p id="final-msg" style="margin-bottom: 20px; color: var(--muted);"></p>
+      <button class="btn-next" style="display:block;" onclick="startNewSession()">Main Lagi</button>
+    </div>
+  </div>
+
+  <script>
+    const QUESTIONS_URL = "https://raw.githubusercontent.com/<USER>/<REPO>/main/soal-cerita-rakyat.json";
+    const SESSION_SIZE = 5;
+    const RECENT_KEY = "cerita_rakyat_online_recent_v1";
+
+    let sessionQuestions = [];
+    let current = 0;
+    let score = 0;
+
+    function shuffle(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function normalizeBank(data) {
+      const list = Array.isArray(data) ? data : data?.questions;
+      if (!Array.isArray(list) || list.length === 0) {
+        throw new Error("Bank soal kosong atau tidak valid.");
+      }
+      return list.filter(
+        item =>
+          item &&
+          item.id &&
+          item.q &&
+          Array.isArray(item.options) &&
+          item.options.length >= 2 &&
+          typeof item.answerText === "string"
+      );
+    }
+
+    async function fetchBank() {
+      const sep = QUESTIONS_URL.includes("?") ? "&" : "?";
+      const url = `${QUESTIONS_URL}${sep}t=${Date.now()}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+
+      try {
+        const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const bank = normalizeBank(data);
+        if (!bank.length) throw new Error("Tidak ada soal lolos validasi.");
+        return bank;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function pickSession(bank) {
+      const size = Math.min(SESSION_SIZE, bank.length);
+      let recent = [];
+      try { recent = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch (_) {}
+
+      let pool = bank.filter(q => !recent.includes(q.id));
+      if (pool.length < size) {
+        const needed = size - pool.length;
+        const extra = shuffle(bank.filter(q => !pool.some(p => p.id === q.id)));
+        pool = [...pool, ...extra.slice(0, needed)];
+        recent = [];
+      }
+
+      const chosen = shuffle(pool).slice(0, size).map(item => ({
+        ...item,
+        shuffledOptions: shuffle(item.options)
+      }));
+
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify([...recent, ...chosen.map(c => c.id)].slice(-bank.length)));
+      } catch (_) {}
+
+      return chosen;
+    }
+
+    function showLoading(msg) {
+      document.getElementById("quiz-box").style.display = "block";
+      document.getElementById("result-box").style.display = "none";
+      document.getElementById("progress").textContent = "Memuat...";
+      document.getElementById("score").textContent = "Skor: 0";
+      document.getElementById("case-tag").textContent = "Fetch Online";
+      document.getElementById("question").textContent = msg;
+      document.getElementById("options").innerHTML = "";
+      document.getElementById("explain").style.display = "none";
+      document.getElementById("next-btn").style.display = "none";
+    }
+
+    async function startNewSession() {
+      current = 0;
+      score = 0;
+      showLoading("Mengambil soal terbaru dari internet...");
+
+      try {
+        const bank = await fetchBank();
+        sessionQuestions = pickSession(bank);
+        loadQuestion();
+      } catch (err) {
+        document.getElementById("case-tag").textContent = "Error Koneksi";
+        document.getElementById("question").textContent = `Gagal memuat soal: ${err.message}`;
+        const retry = document.createElement("button");
+        retry.className = "opt";
+        retry.textContent = "Coba Lagi";
+        retry.onclick = startNewSession;
+        document.getElementById("options").appendChild(retry);
+      }
+    }
+
+    function loadQuestion() {
+      const item = sessionQuestions[current];
+      document.getElementById("progress").textContent = `Soal ${current + 1} / ${sessionQuestions.length}`;
+      document.getElementById("score").textContent = `Skor: ${score}`;
+      document.getElementById("case-tag").textContent = item.tag || "Cerita Rakyat";
+      document.getElementById("question").textContent = item.q;
+      document.getElementById("explain").style.display = "none";
+      document.getElementById("next-btn").style.display = "none";
+
+      const opts = document.getElementById("options");
+      opts.innerHTML = "";
+      item.shuffledOptions.forEach(text => {
+        const btn = document.createElement("button");
+        btn.className = "opt";
+        btn.textContent = text;
+        btn.onclick = () => selectAnswer(text, btn);
+        opts.appendChild(btn);
+      });
+    }
+
+    function selectAnswer(selectedText, btn) {
+      const item = sessionQuestions[current];
+      const allBtns = [...document.querySelectorAll("button.opt")];
+      allBtns.forEach(b => (b.disabled = true));
+
+      if (selectedText === item.answerText) {
+        btn.classList.add("correct");
+        score++;
+        document.getElementById("score").textContent = `Skor: ${score}`;
+      } else {
+        btn.classList.add("wrong");
+        const rightBtn = allBtns.find(b => b.textContent === item.answerText);
+        if (rightBtn) rightBtn.classList.add("correct");
+      }
+
+      const exp = document.getElementById("explain");
+      exp.textContent = "Logika: " + (item.explain || "-");
+      exp.style.display = "block";
+      document.getElementById("next-btn").style.display = "block";
+    }
+
+    function nextQuestion() {
+      current++;
+      if (current < sessionQuestions.length) {
+        loadQuestion();
+      } else {
+        document.getElementById("quiz-box").style.display = "none";
+        document.getElementById("result-box").style.display = "block";
+        document.getElementById("final-score").textContent = `${score} / ${sessionQuestions.length}`;
+        document.getElementById("final-msg").textContent =
+          score === sessionQuestions.length
+            ? "Otak plot twist-mu jalan banget!"
+            : "Sesi berikutnya akan menarik set soal baru dari internet.";
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", startNewSession);
+  </script>
+</body>
+</html>
